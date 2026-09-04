@@ -1,5 +1,5 @@
 // This runs on the server (Node.js), never in the browser.
-// The Gemini API key stays here — it is never sent to the client.
+// The DeepSeek API key stays here — it is never sent to the client.
 
 const LANGUAGE_INSTRUCTIONS = {
   english: "Always reply in clear English.",
@@ -28,11 +28,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.DEEPSEEK_API_KEY;
   if (!apiKey) {
     return res.status(500).json({
       error:
-        "GEMINI_API_KEY is not set on the server. Add it to .env.local (see .env.local.example) and restart the dev server.",
+        "DEEPSEEK_API_KEY is not set on the server. Add it to .env.local (see .env.local.example) and restart the dev server.",
     });
   }
 
@@ -51,39 +51,43 @@ export default async function handler(req, res) {
       .filter(Boolean)
       .join(" ");
 
-    // Map our simple {role, content} messages to Gemini's format
-    const contents = messages.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    }));
+    // DeepSeek uses OpenAI-style chat messages: a "system" message first,
+    // then the conversation as {role: "user"|"assistant", content}
+    const chatMessages = [
+      { role: "system", content: systemInstruction },
+      ...messages.map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content,
+      })),
+    ];
 
-    const model = "gemini-flash-latest";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const url = "https://api.deepseek.com/chat/completions";
 
-    const geminiRes = await fetch(url, {
+    const deepseekRes = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents,
-        generationConfig: {
-          temperature: 0.9,
-          maxOutputTokens: 1024,
-        },
+        model: "deepseek-chat",
+        messages: chatMessages,
+        temperature: 0.9,
+        max_tokens: 1024,
       }),
     });
 
-    const data = await geminiRes.json();
+    const data = await deepseekRes.json();
 
-    if (!geminiRes.ok) {
-      console.error("Gemini API error:", data);
-      return res.status(geminiRes.status).json({
+    if (!deepseekRes.ok) {
+      console.error("DeepSeek API error:", data);
+      return res.status(deepseekRes.status).json({
         error: data?.error?.message || "AI provider returned an error.",
       });
     }
 
     const reply =
-      data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") ||
+      data?.choices?.[0]?.message?.content ||
       "Sorry, I couldn't generate a reply. Try again.";
 
     return res.status(200).json({ reply });
